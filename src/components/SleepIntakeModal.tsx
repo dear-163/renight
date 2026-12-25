@@ -258,10 +258,10 @@ export const SleepIntakeModal: React.FC<SleepIntakeModalProps> = ({
                       : 'bg-obsidian-850 border-slate-800 text-slate-300'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">{slot.label}</span>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] sm:text-xs font-semibold whitespace-nowrap">{slot.label}</span>
                     {slot.badge && (
-                      <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 whitespace-nowrap shrink-0">
                         {slot.badge}
                       </span>
                     )}

@@ -26,18 +26,18 @@ export const DynamicSchedulerBanner: React.FC<DynamicSchedulerBannerProps> = ({
       <div className="absolute -top-12 -right-12 w-32 h-32 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none" />
 
       <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-300">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 shrink-0">
             <Sparkles className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-semibold text-white tracking-wide flex items-center gap-1.5">
-              <span>動態神經律動排程</span>
-              <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-white tracking-wide flex items-center gap-1.5 flex-wrap">
+              <span className="whitespace-nowrap">動態神經律動排程</span>
+              <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 whitespace-nowrap">
                 45分鐘療程
               </span>
             </h3>
-            <p className="text-[11px] text-slate-400">專利級三階段腦波自主誘導技術</p>
+            <p className="text-[11px] text-slate-400 truncate">專利級三階段腦波自主誘導技術</p>
           </div>
         </div>
 
@@ -45,13 +45,13 @@ export const DynamicSchedulerBanner: React.FC<DynamicSchedulerBannerProps> = ({
         <button
           onClick={() => onToggleDemoSpeed(!info.isDemoSpeed)}
           title="切換 45 秒試聽演示 vs 45 分鐘正式入眠"
-          className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-medium transition border ${
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-medium transition border whitespace-nowrap shrink-0 ${
             info.isDemoSpeed
               ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.2)]'
               : 'bg-obsidian-900/60 border-slate-800 text-slate-500 hover:text-slate-300'
           }`}
         >
-          <Zap className="w-2.5 h-2.5" />
+          <Zap className="w-2.5 h-2.5 shrink-0" />
           <span>{info.isDemoSpeed ? '45秒試聽模式' : '試聽倍速'}</span>
         </button>
       </div>
