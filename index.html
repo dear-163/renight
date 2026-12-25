@@ -4,20 +4,29 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Renight — 晝夜節律睡眠音療與智能喚醒</title>
-    
+    <meta name="description" content="免戴耳機的床頭睡眠音療 PWA：原生單聲道腦波調製、45 分鐘三階段動態入眠引導、90 分鐘晝夜節律喚醒。" />
+
+    <!-- Open Graph / Social Share Preview (LINE / Messenger / Threads) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Renight — 免耳機床頭睡眠音療 App" />
+    <meta property="og:description" content="專為手機揚聲器外放調校：45 分鐘動態減壓慢波誘導 + 90 分鐘生理節律溫柔喚醒。" />
+    <meta property="og:image" content="https://dear-163.github.io/renight/icon-512.png" />
+
     <!-- Apple PWA Meta -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Renight 晝夜音療" />
+    <meta name="apple-mobile-web-app-title" content="Renight" />
     <meta name="theme-color" content="#08080C" />
     <link rel="manifest" href="./manifest.json" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='128' fill='%2308080C'/%3E%3Ccircle cx='256' cy='256' r='180' fill='none' stroke='%236366F1' stroke-width='16' stroke-opacity='0.4'/%3E%3Ccircle cx='256' cy='256' r='130' fill='none' stroke='%238B5CF6' stroke-width='20' stroke-opacity='0.7'/%3E%3Cpath d='M256 150 C200 150 170 200 170 256 C170 312 215 356 270 356 C300 356 325 342 340 320 C310 325 260 305 255 245 C250 195 285 165 315 158 C296 152 276 150 256 150 Z' fill='%23A855F7'/%3E%3Ccircle cx='345' cy='190' r='12' fill='%23818CF8'/%3E%3C/svg%3E" />
-    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='128' fill='%2308080C'/%3E%3Ccircle cx='256' cy='256' r='180' fill='none' stroke='%236366F1' stroke-width='16' stroke-opacity='0.4'/%3E%3Ccircle cx='256' cy='256' r='130' fill='none' stroke='%238B5CF6' stroke-width='20' stroke-opacity='0.7'/%3E%3Cpath d='M256 150 C200 150 170 200 170 256 C170 312 215 356 270 356 C300 356 325 342 340 320 C310 325 260 305 255 245 C250 195 285 165 315 158 C296 152 276 150 256 150 Z' fill='%23A855F7'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
 
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW error:', err));
+          navigator.serviceWorker.register('./sw.js').then((reg) => {
+            reg.update().catch(() => {});
+          }).catch(err => console.log('SW error:', err));
         });
       }
     </script>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Moon, Play, Pause, X, Sun, Shield, Lock } from 'lucide-react';
-import { DynamicScheduleInfo } from '../types';
+import { Moon, Play, Pause, X, Sun, Shield, Lock, Bell } from 'lucide-react';
+import { AlarmConfig, DynamicScheduleInfo } from '../types';
 
 interface NightstandOledViewProps {
   isOpen: boolean;
@@ -12,6 +12,7 @@ interface NightstandOledViewProps {
   dynamicInfo: DynamicScheduleInfo;
   wakeLockEnabled?: boolean;
   onToggleWakeLock?: () => void;
+  alarmConfig?: AlarmConfig;
 }
 
 export const NightstandOledView: React.FC<NightstandOledViewProps> = ({
@@ -24,6 +25,7 @@ export const NightstandOledView: React.FC<NightstandOledViewProps> = ({
   dynamicInfo,
   wakeLockEnabled = true,
   onToggleWakeLock,
+  alarmConfig,
 }) => {
   const [currentTime, setCurrentTime] = useState<string>('');
   const [luminanceMode, setLuminanceMode] = useState<'ultra-dim' | 'dim'>('ultra-dim');
@@ -66,7 +68,6 @@ export const NightstandOledView: React.FC<NightstandOledViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Wake Lock Screen Awake Toggle */}
           {onToggleWakeLock && (
             <button
               onClick={onToggleWakeLock}
@@ -101,12 +102,10 @@ export const NightstandOledView: React.FC<NightstandOledViewProps> = ({
 
       {/* Central Ultra-Dim Clock & Sleep Entrainment */}
       <div className="flex flex-col items-center justify-center my-auto text-center space-y-4">
-        {/* Soft Amber / Deep Indigo Glow Clock */}
         <div className="font-mono text-6xl sm:text-8xl font-extralight tracking-tighter text-amber-500/60 select-none drop-shadow-[0_0_20px_rgba(245,158,11,0.15)]">
           {currentTime}
         </div>
 
-        {/* Dynamic Entrainment Stage Info */}
         <div className="flex flex-col items-center gap-1.5 max-w-xs">
           <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/60 border border-slate-800/60 text-slate-400 text-xs">
             <span className="w-2 h-2 rounded-full bg-indigo-500/60 animate-ping" />
@@ -117,12 +116,17 @@ export const NightstandOledView: React.FC<NightstandOledViewProps> = ({
             </span>
           </div>
 
-          <div className="text-[11px] text-slate-500 font-mono">
-            {remainingSeconds !== null ? `定時關閉：${formatTimer(remainingSeconds)}` : '持續播放'}
+          <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono">
+            <span>{remainingSeconds !== null ? `定時關閉：${formatTimer(remainingSeconds)}` : '持續播放'}</span>
+            {alarmConfig?.enabled && (
+              <span className="flex items-center gap-1 text-amber-500/70">
+                <Bell className="w-3 h-3" />
+                {alarmConfig.targetTime}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Central 1-Tap Play/Pause */}
         <div className="pt-3">
           <button
             onClick={onTogglePlay}
@@ -132,14 +136,12 @@ export const NightstandOledView: React.FC<NightstandOledViewProps> = ({
           </button>
         </div>
 
-        {/* Background audio reassurance notice */}
         <div className="flex items-center justify-center gap-1 text-[11px] text-slate-600 max-w-xs leading-relaxed pt-2">
           <Lock className="w-3 h-3 text-slate-500 shrink-0" />
           <span>支援鎖定螢幕背景播放，按下電源鍵關閉螢幕仍持續引導</span>
         </div>
       </div>
 
-      {/* Bottom Gentle Dismiss helper */}
       <div className="text-center text-[10px] text-slate-700 tracking-wider">
         點擊右上叉號返回主介面 • 具備結束前 5 分鐘平滑漸弱至靜音
       </div>

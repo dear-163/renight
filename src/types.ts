@@ -68,18 +68,5 @@ export interface AlarmConfig {
   enabled: boolean;
   targetTime: string; // "HH:MM"
   targetTimestamp: number | null;
-  chimeVolume: number;
-  gradualRampMinutes: number;
-}
-
-export interface SleepSessionLog {
-  id: string;
-  startTime: number;
-  endTime?: number;
-  durationMinutes: number;
-  intake?: SleepIntakeState;
-  carrierFreq: number;
-  beatFreq: number;
-  mode: AudioMode;
-  dynamicScheduleCompleted?: boolean;
+  selectedCycle: number | null;
 }

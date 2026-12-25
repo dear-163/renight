@@ -47,6 +47,7 @@ export default {
         'pulse-slow': 'pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite',
         'breathe': 'breathe 8s ease-in-out infinite',
         'glow-pulse': 'glow 3s ease-in-out infinite alternate',
+        'fade-in': 'fadeIn 0.25s ease-out forwards',
       },
       keyframes: {
         breathe: {
@@ -56,6 +57,10 @@ export default {
         glow: {
           '0%': { filter: 'drop-shadow(0 0 15px rgba(99, 102, 241, 0.3))' },
           '100%': { filter: 'drop-shadow(0 0 35px rgba(139, 92, 246, 0.6))' },
+        },
+        fadeIn: {
+          '0%': { opacity: '0', transform: 'translateY(4px)' },
+          '100%': { opacity: '1', transform: 'translateY(0)' },
         }
       }
     },

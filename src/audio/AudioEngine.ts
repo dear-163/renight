@@ -1,4 +1,4 @@
-import { AudioEngineParams, AudioMode, DynamicScheduleInfo, DynamicScheduleStage, NoiseType, WaveformType } from '../types';
+import { AudioEngineParams, DynamicScheduleInfo, DynamicScheduleStage } from '../types';
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -33,6 +33,7 @@ export class AudioEngine {
   // Current State
   private _isPlaying: boolean = false;
   private _isFadingOut: boolean = false;
+  private fadeOutTimeoutId: number | null = null;
   private params: AudioEngineParams;
 
   // Dynamic Entrainment Scheduler State
@@ -106,15 +107,18 @@ export class AudioEngine {
   public updateMediaSession(title: string = 'Renight 晝夜音療', subtitle: string = '床頭外放揚聲器 (免耳機)'): void {
     if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
       try {
+        const iconUrl = typeof window !== 'undefined'
+          ? new URL('./icon-512.png', window.location.href).href
+          : './icon-512.png';
         navigator.mediaSession.metadata = new MediaMetadata({
           title,
           artist: subtitle,
           album: '神經科學慢波音療',
           artwork: [
             {
-              src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='128' fill='%2308080C'/%3E%3Ccircle cx='256' cy='256' r='180' fill='none' stroke='%236366F1' stroke-width='16' stroke-opacity='0.4'/%3E%3Ccircle cx='256' cy='256' r='130' fill='none' stroke='%238B5CF6' stroke-width='20' stroke-opacity='0.7'/%3E%3Cpath d='M256 150 C200 150 170 200 170 256 C170 312 215 356 270 356 C300 356 325 342 340 320 C310 325 260 305 255 245 C250 195 285 165 315 158 C296 152 276 150 256 150 Z' fill='%23A855F7'/%3E%3Ccircle cx='345' cy='190' r='12' fill='%23818CF8'/%3E%3C/svg%3E",
+              src: iconUrl,
               sizes: '512x512',
-              type: 'image/svg+xml'
+              type: 'image/png'
             }
           ]
         });
@@ -160,33 +164,33 @@ export class AudioEngine {
     return this.ctx;
   }
 
-  // Pre-generate noise buffers (Brown noise & Pink noise)
+  /**
+   * Pre-generate noise buffers (Brown noise & Pink noise) with seamless loop crossfade
+   * so there is zero click/pop at the 5-second loop boundary.
+   */
   private getOrCreateNoiseBuffer(ctx: AudioContext, type: 'brown' | 'pink'): AudioBuffer {
     if (type === 'brown' && this.brownNoiseBuffer) return this.brownNoiseBuffer;
     if (type === 'pink' && this.pinkNoiseBuffer) return this.pinkNoiseBuffer;
 
     const sampleRate = ctx.sampleRate;
     const bufferSize = sampleRate * 5; // 5-second seamless loop
+    const crossfadeSamples = Math.floor(sampleRate * 0.25); // 250ms seamless wrap
+    const totalGenSamples = bufferSize + crossfadeSamples;
     const buffer = ctx.createBuffer(2, bufferSize, sampleRate);
 
-    if (type === 'brown') {
-      // Brown (Brownian/Red) noise: integrated white noise (1/f^2)
-      for (let channel = 0; channel < 2; channel++) {
-        const data = buffer.getChannelData(channel);
+    for (let channel = 0; channel < 2; channel++) {
+      const raw = new Float32Array(totalGenSamples);
+
+      if (type === 'brown') {
         let lastOut = 0.0;
-        for (let i = 0; i < bufferSize; i++) {
+        for (let i = 0; i < totalGenSamples; i++) {
           const white = Math.random() * 2 - 1;
-          lastOut = (lastOut + (0.025 * white)) / 1.025;
-          data[i] = lastOut * 3.5;
+          lastOut = (lastOut + 0.025 * white) / 1.025;
+          raw[i] = lastOut * 3.5;
         }
-      }
-      this.brownNoiseBuffer = buffer;
-    } else {
-      // Pink noise (1/f falloff via Paul Kellet filter approximation)
-      for (let channel = 0; channel < 2; channel++) {
-        const data = buffer.getChannelData(channel);
+      } else {
         let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-        for (let i = 0; i < bufferSize; i++) {
+        for (let i = 0; i < totalGenSamples; i++) {
           const white = Math.random() * 2 - 1;
           b0 = 0.99886 * b0 + white * 0.0555179;
           b1 = 0.99332 * b1 + white * 0.0750759;
@@ -194,24 +198,52 @@ export class AudioEngine {
           b3 = 0.86650 * b3 + white * 0.3104856;
           b4 = 0.55000 * b4 + white * 0.5329522;
           b5 = -0.7616 * b5 - white * 0.0168980;
-          data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+          raw[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
           b6 = white * 0.115926;
         }
       }
+
+      const data = buffer.getChannelData(channel);
+      for (let i = 0; i < bufferSize; i++) {
+        if (i < crossfadeSamples) {
+          // Equal-power crossfade between tail and head
+          const t = i / crossfadeSamples;
+          const fadeIn = Math.sin(t * Math.PI * 0.5);
+          const fadeOut = Math.cos(t * Math.PI * 0.5);
+          data[i] = raw[i] * fadeIn + raw[bufferSize + i] * fadeOut;
+        } else {
+          data[i] = raw[i];
+        }
+      }
+    }
+
+    if (type === 'brown') {
+      this.brownNoiseBuffer = buffer;
+    } else {
       this.pinkNoiseBuffer = buffer;
     }
 
     return buffer;
   }
 
+  private clearFadeOutTimeout(): void {
+    if (this.fadeOutTimeoutId !== null) {
+      clearTimeout(this.fadeOutTimeoutId);
+      this.fadeOutTimeoutId = null;
+    }
+  }
+
   public async start(fadeDuration: number = 2.0): Promise<void> {
+    this.clearFadeOutTimeout();
+
     const ctx = this.initContextIfNeeded();
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
 
     if (this._isPlaying) {
-      this.stopImmediate();
+      // Preserve dynamic schedule flag if start() was triggered by startDynamicSchedule()
+      this.teardownAudioNodes();
     }
 
     const now = ctx.currentTime;
@@ -289,8 +321,8 @@ export class AudioEngine {
   private setupBinauralHeadphoneEngine(ctx: AudioContext, now: number): void {
     const carrier = Math.max(130, this.params.carrierFreq);
     const delta = this.params.beatFreq;
-    const fLeft = carrier - (delta / 2);
-    const fRight = carrier + (delta / 2);
+    const fLeft = carrier - delta / 2;
+    const fRight = carrier + delta / 2;
 
     const oscL = ctx.createOscillator();
     const oscR = ctx.createOscillator();
@@ -378,10 +410,12 @@ export class AudioEngine {
       return;
     }
 
-    if (newParams.masterVolume !== undefined && this.masterGain && !this._isFadingOut && !this.dynamicScheduleActive) {
+    if (newParams.masterVolume !== undefined && this.masterGain && !this._isFadingOut) {
       this.currentBaseMasterVolume = newParams.masterVolume;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.linearRampToValueAtTime(newParams.masterVolume, now + 0.1);
+      if (!this.dynamicScheduleActive) {
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.linearRampToValueAtTime(newParams.masterVolume, now + 0.1);
+      }
     }
 
     if (this.params.mode === 'speaker') {
@@ -408,8 +442,8 @@ export class AudioEngine {
     if (this.params.mode === 'headphone') {
       const carrier = Math.max(130, this.params.carrierFreq);
       const delta = this.params.beatFreq;
-      const fLeft = carrier - (delta / 2);
-      const fRight = carrier + (delta / 2);
+      const fLeft = carrier - delta / 2;
+      const fRight = carrier + delta / 2;
 
       if (this.leftOsc) {
         this.leftOsc.frequency.cancelScheduledValues(now);
@@ -425,7 +459,7 @@ export class AudioEngine {
 
     if (newParams.noiseType !== undefined && newParams.noiseType !== prevParams.noiseType) {
       if (this.noiseSource) {
-        try { this.noiseSource.stop(); } catch (_) {}
+        try { this.noiseSource.stop(); this.noiseSource.disconnect(); } catch (_) {}
         this.noiseSource = null;
       }
       this.setupNoiseEngine(this.ctx, now);
@@ -438,19 +472,12 @@ export class AudioEngine {
   // =========================================================================
   // 4. Patented-Equivalent Dynamic Entrainment Scheduler (45-Minute Journey)
   // =========================================================================
-  /**
-   * Start 3-stage dynamic frequency scheduler over a 45-minute session
-   * Stage 1 (0 - 10 min): 6.0 Hz -> 4.0 Hz (Theta), mod depth 0.35, brown noise 40%
-   * Stage 2 (10 - 40 min): 4.0 Hz -> 0.8 Hz (Delta), mod depth 0.25, brown noise 20%
-   * Stage 3 (40 - 45 min): Master GainNode ramps down smoothly to 0 (Exponential fade-out)
-   *
-   * @param demoSpeed If true, fast-forwards 45-minute journey into 45 seconds for testing
-   */
   public async startDynamicSchedule(
     demoSpeed: boolean = false,
     onUpdate?: (info: DynamicScheduleInfo) => void,
     onComplete?: () => void
   ): Promise<void> {
+    this.stopDynamicSchedule();
     this.dynamicScheduleActive = true;
     this.dynamicDemoMultiplier = demoSpeed ? 60.0 : 1.0;
     this.dynamicStartTime = Date.now();
@@ -465,16 +492,12 @@ export class AudioEngine {
 
     await this.start(2.0);
 
-    if (this.dynamicTimerId !== null) {
-      clearInterval(this.dynamicTimerId);
-    }
-
     // Run tick every 500ms
     this.dynamicTimerId = window.setInterval(() => {
       this.tickDynamicSchedule();
     }, 500);
 
-    this.tickDynamicSchedule(); // initial tick
+    this.tickDynamicSchedule();
   }
 
   public stopDynamicSchedule(): void {
@@ -482,8 +505,16 @@ export class AudioEngine {
       clearInterval(this.dynamicTimerId);
       this.dynamicTimerId = null;
     }
+    const wasActive = this.dynamicScheduleActive;
     this.dynamicScheduleActive = false;
     this.dynamicStartTime = 0;
+
+    // If audio is currently playing and we switch to a static preset, ensure master gain isn't stuck faded
+    if (wasActive && this._isPlaying && this.ctx && this.masterGain && !this._isFadingOut) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.linearRampToValueAtTime(this.params.masterVolume, now + 0.4);
+    }
   }
 
   private tickDynamicSchedule(): void {
@@ -505,7 +536,7 @@ export class AudioEngine {
       // 階段一 (0 - 10 分鐘): 6.0 Hz 降至 4.0 Hz (Theta 頻段)
       stage = 1;
       const p = Math.min(1.0, Math.max(0.0, sessionElapsedSec / 600));
-      targetBeatFreq = 6.0 - p * (6.0 - 4.0); // 6.0 -> 4.0 Hz
+      targetBeatFreq = 6.0 - p * (6.0 - 4.0);
       targetModDepth = 0.35;
       targetNoiseVol = 0.40;
       stageName = '階段一：思緒降溫 (Theta 減壓)';
@@ -514,9 +545,9 @@ export class AudioEngine {
       // 階段二 (10 - 40 分鐘): 4.0 Hz 平滑線性過渡至 0.8 Hz (Delta 慢波)
       stage = 2;
       const p = Math.min(1.0, Math.max(0.0, (sessionElapsedSec - 600) / 1800));
-      targetBeatFreq = 4.0 - p * (4.0 - 0.8); // 4.0 -> 0.8 Hz
-      targetModDepth = 0.35 - p * (0.35 - 0.25); // 0.35 -> 0.25
-      targetNoiseVol = 0.40 - p * (0.40 - 0.20); // 0.40 -> 0.20
+      targetBeatFreq = 4.0 - p * (4.0 - 0.8);
+      targetModDepth = 0.35 - p * (0.35 - 0.25);
+      targetNoiseVol = 0.40 - p * (0.40 - 0.20);
       stageName = '階段二：深層睡眠誘導 (Delta 慢波)';
       stageDescription = `深層慢波誘導：律動降低至 ${targetBeatFreq.toFixed(1)} Hz Delta。棕色噪聲降至 ${Math.round(targetNoiseVol * 100)}% 避免聽覺疲勞。`;
     } else if (sessionElapsedSec <= totalDurationSec) {
@@ -526,16 +557,13 @@ export class AudioEngine {
       targetBeatFreq = 0.8;
       targetModDepth = 0.25 * (1 - p);
       targetNoiseVol = 0.20 * (1 - p);
-      // Exponential fade-out curve
       masterMultiplier = Math.max(0.0001, Math.pow(1 - p, 2.2));
       stageName = '階段三：無縫靜音退出';
       stageDescription = `無感平滑漸弱：剩餘 ${Math.round((1 - p) * 5)} 分鐘。聲音平順消退至寂靜，不驚擾睡眠。`;
     } else {
-      // Completed!
       stage = 'completed';
       stageName = '誘導週期已完成';
       stageDescription = '45分鐘動態律動已平順結束，祝您整夜好眠。';
-      this.stopDynamicSchedule();
       this.stopImmediate();
       if (this.onDynamicCompleteCallback) {
         this.onDynamicCompleteCallback();
@@ -543,10 +571,8 @@ export class AudioEngine {
       return;
     }
 
-    // Apply audio node updates
     const now = this.ctx.currentTime;
 
-    // Apply beat frequency
     this.params.beatFreq = targetBeatFreq;
     if (this.params.mode === 'speaker' && this.speakerLfoOsc) {
       this.speakerLfoOsc.frequency.cancelScheduledValues(now);
@@ -557,26 +583,23 @@ export class AudioEngine {
       this.rightOsc.frequency.setValueAtTime(carrier + targetBeatFreq / 2, now);
     }
 
-    // Apply modulation depth
     this.params.modulationDepth = targetModDepth;
     if (this.speakerLfoGain) {
       const baseGain = 0.55;
       this.speakerLfoGain.gain.setValueAtTime(baseGain * targetModDepth, now);
     }
 
-    // Apply noise volume
     this.params.noiseVolume = targetNoiseVol;
     if (this.noiseGain) {
       this.noiseGain.gain.setValueAtTime(targetNoiseVol * 0.65, now);
     }
 
-    // Apply master gain ramp in Stage 3
-    if (this.masterGain) {
+    // Apply master gain ramp only after fade-in finishes (or during Stage 3 fade-out)
+    if (this.masterGain && !this._isFadingOut && realElapsedSec >= 2.2) {
       const currentTargetMaster = this.currentBaseMasterVolume * masterMultiplier;
       this.masterGain.gain.setValueAtTime(Math.max(0.0001, currentTargetMaster), now);
     }
 
-    // Notify listeners
     if (this.onDynamicUpdateCallback) {
       const info: DynamicScheduleInfo = {
         enabled: true,
@@ -596,10 +619,10 @@ export class AudioEngine {
   }
 
   /**
-   * Pre-fade ramp down for Sleep Timer:
-   * Smoothly decreases volume to 0 over rampSeconds (e.g. 300s = 5 minutes).
+   * Pre-fade ramp down for Sleep Timer (skipped if Dynamic Schedule manages its own Stage 3 fade-out)
    */
   public scheduleSleepTimerRamp(rampSeconds: number): void {
+    if (this.dynamicScheduleActive) return;
     if (!this.ctx || !this.masterGain || !this._isPlaying) return;
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
@@ -611,6 +634,7 @@ export class AudioEngine {
    * Smooth Fade Out and Stop
    */
   public async fadeOutAndStop(fadeDuration: number = 2.5): Promise<void> {
+    this.clearFadeOutTimeout();
     this.stopDynamicSchedule();
 
     if (!this.ctx || !this._isPlaying || !this.masterGain) {
@@ -624,19 +648,16 @@ export class AudioEngine {
     this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
     this.masterGain.gain.linearRampToValueAtTime(0.0001, now + fadeDuration);
 
-    setTimeout(() => {
-      this.stopImmediate();
-      this._isFadingOut = false;
-    }, fadeDuration * 1000 + 100);
+    return new Promise((resolve) => {
+      this.fadeOutTimeoutId = window.setTimeout(() => {
+        this.fadeOutTimeoutId = null;
+        this.stopImmediate();
+        resolve();
+      }, fadeDuration * 1000 + 80);
+    });
   }
 
-  public stopImmediate(): void {
-    this.stopDynamicSchedule();
-    this.pauseSilentAudioBridge();
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      navigator.mediaSession.playbackState = 'paused';
-    }
-
+  private teardownAudioNodes(): void {
     try {
       if (this.speakerCarrierOsc) { this.speakerCarrierOsc.stop(); this.speakerCarrierOsc.disconnect(); }
       if (this.speakerLfoOsc) { this.speakerLfoOsc.stop(); this.speakerLfoOsc.disconnect(); }
@@ -652,11 +673,24 @@ export class AudioEngine {
     this.speakerLfoGain = null;
     this.leftOsc = null;
     this.rightOsc = null;
+    this.leftPanner = null;
+    this.rightPanner = null;
+    this.binauralGain = null;
     this.noiseSource = null;
     this.noiseFilter = null;
     this.noiseGain = null;
     this.masterGain = null;
+  }
 
+  public stopImmediate(): void {
+    this.clearFadeOutTimeout();
+    this.stopDynamicSchedule();
+    this.pauseSilentAudioBridge();
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      navigator.mediaSession.playbackState = 'paused';
+    }
+
+    this.teardownAudioNodes();
     this._isPlaying = false;
     this._isFadingOut = false;
   }
@@ -666,25 +700,33 @@ export class AudioEngine {
    */
   public playSynthesizedChime(crescendoSeconds: number = 20): () => void {
     const ctx = this.initContextIfNeeded();
-    const startTime = ctx.currentTime;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
 
+    this.playSilentAudioBridge().catch(() => {});
+    this.updateMediaSession('早安喚醒鐘聲', 'Renight 晝夜節律鬧鐘');
+
+    const startTime = ctx.currentTime;
     const chimeGain = ctx.createGain();
     chimeGain.gain.setValueAtTime(0.001, startTime);
-    chimeGain.gain.linearRampToValueAtTime(0.7, startTime + crescendoSeconds);
+    chimeGain.gain.linearRampToValueAtTime(0.75, startTime + crescendoSeconds);
     chimeGain.connect(ctx.destination);
 
     const baseFreqs = [261.63, 329.63, 392.00, 523.25, 659.25];
+    let stopped = false;
 
     const playChordBurst = () => {
+      if (stopped) return;
       const burstTime = ctx.currentTime;
       baseFreqs.forEach((freq, idx) => {
         const osc = ctx.createOscillator();
         const noteGain = ctx.createGain();
         osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq * (1 + (idx * 0.002)), burstTime);
+        osc.frequency.setValueAtTime(freq * (1 + idx * 0.002), burstTime);
 
         noteGain.gain.setValueAtTime(0.0001, burstTime);
-        noteGain.gain.linearRampToValueAtTime(0.25 / (idx + 1), burstTime + 0.1);
+        noteGain.gain.linearRampToValueAtTime(0.25 / (idx + 1), burstTime + 0.12);
         noteGain.gain.exponentialRampToValueAtTime(0.0001, burstTime + 3.8);
 
         osc.connect(noteGain);
@@ -699,13 +741,21 @@ export class AudioEngine {
     const intervalId = window.setInterval(playChordBurst, 4000);
 
     return () => {
+      if (stopped) return;
+      stopped = true;
       clearInterval(intervalId);
       const stopTime = ctx.currentTime;
       chimeGain.gain.cancelScheduledValues(stopTime);
-      chimeGain.gain.linearRampToValueAtTime(0.0001, stopTime + 1.5);
+      chimeGain.gain.linearRampToValueAtTime(0.0001, stopTime + 0.8);
+      if (!this._isPlaying) {
+        this.pauseSilentAudioBridge();
+        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+          navigator.mediaSession.playbackState = 'paused';
+        }
+      }
       setTimeout(() => {
         try { chimeGain.disconnect(); } catch (_) {}
-      }, 1600);
+      }, 900);
     };
   }
 }

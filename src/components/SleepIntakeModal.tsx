@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Sparkles, Brain, ArrowRight, Check } from 'lucide-react';
 import { MentalStressLevel, PhysicalFatigueLevel, SoundPreset, WaveformType } from '../types';
 
@@ -18,27 +18,31 @@ export const SleepIntakeModal: React.FC<SleepIntakeModalProps> = ({
   const [physicalFatigue, setPhysicalFatigue] = useState<PhysicalFatigueLevel>('moderate');
   const [targetHours, setTargetHours] = useState<number>(7.5);
 
+  // Reset to step 1 whenever modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setStep(1);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
-  // Generate sound parameters based on neuroscience formulas in Chinese
   const calculatePrescription = (): SoundPreset => {
     let carrierFreq = 164;
     let beatFreq = 1.2;
     let waveform: WaveformType = 'sine';
     let modulationDepth = 0.35;
     let noiseVolume = 0.35;
-    let noiseType: 'brown' | 'pink' = 'brown';
+    const noiseType: 'brown' | 'pink' = 'brown';
     let targetBand: 'Delta' | 'Theta' | 'Sub-Delta' = 'Delta';
-    let name = '個人化專屬神經入眠處方';
+    const name = '個人化專屬神經入眠處方';
     let subtitle = '';
 
-    // Step 1 mapping: Mental stress
     if (mentalStress === 'racing') {
-      beatFreq = 5.0; // Theta to first match racing brain cadence
-      waveform = 'triangle'; // softer harmonics
+      beatFreq = 5.0;
+      waveform = 'triangle';
       modulationDepth = 0.42;
       noiseVolume = 0.45;
-      noiseType = 'brown';
       targetBand = 'Theta';
       subtitle = 'Theta 減壓：安撫過度活躍思緒';
     } else if (mentalStress === 'moderate') {
@@ -57,7 +61,6 @@ export const SleepIntakeModal: React.FC<SleepIntakeModalProps> = ({
       subtitle = '深層慢波：平靜心境直接過渡';
     }
 
-    // Step 2 mapping: Physical fatigue
     if (physicalFatigue === 'exhausted') {
       carrierFreq = 152;
       noiseVolume = Math.min(0.55, noiseVolume + 0.1);
@@ -94,7 +97,6 @@ export const SleepIntakeModal: React.FC<SleepIntakeModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-fade-in">
       <div className="relative w-full max-w-md bg-obsidian-900 border border-indigo-500/30 rounded-3xl p-5 sm:p-6 shadow-2xl shadow-indigo-950/60 overflow-hidden">
-        {/* Glow backdrop */}
         <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
 
         {/* Top Header */}
@@ -269,7 +271,6 @@ export const SleepIntakeModal: React.FC<SleepIntakeModalProps> = ({
               ))}
             </div>
 
-            {/* Generated Prescription Card */}
             <div className="p-3.5 rounded-2xl bg-gradient-to-br from-indigo-950/40 via-obsidian-850 to-purple-950/30 border border-indigo-500/30 mt-3">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-300 mb-2">
                 <Sparkles className="w-3.5 h-3.5" />

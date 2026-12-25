@@ -1,19 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Bell, Clock, Sparkles, BellOff } from 'lucide-react';
-import { WakeSlot } from '../types';
+import { Bell, Clock, Sparkles, BellOff, Info } from 'lucide-react';
+import { AlarmConfig, WakeSlot } from '../types';
 
 interface CircadianAlarmModuleProps {
+  alarmConfig: AlarmConfig;
+  onSelectSchedule: (timeStr: string, selectedCycle: number | null, enabled?: boolean) => void;
+  onToggleAlarm: () => void;
   onTestChime: () => void;
   isAlarmTesting: boolean;
 }
 
 export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
+  alarmConfig,
+  onSelectSchedule,
+  onToggleAlarm,
   onTestChime,
   isAlarmTesting,
 }) => {
-  const [alarmEnabled, setAlarmEnabled] = useState<boolean>(false);
-  const [targetWakeTimeString, setTargetWakeTimeString] = useState<string>('07:30');
-  const [selectedCycle, setSelectedCycle] = useState<number>(5); // 5 cycles (7.5h) default
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
 
   // Update clock every 30 seconds
@@ -54,10 +57,8 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
   };
 
   const handleSelectSlot = (slot: WakeSlot) => {
-    setSelectedCycle(slot.cycles);
     const timeStr = formatHoursMinutes(slot.wakeTime);
-    setTargetWakeTimeString(timeStr);
-    setAlarmEnabled(true);
+    onSelectSchedule(timeStr, slot.cycles, true);
   };
 
   return (
@@ -80,15 +81,15 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
 
         {/* Alarm On/Off Toggle */}
         <button
-          onClick={() => setAlarmEnabled(!alarmEnabled)}
+          onClick={onToggleAlarm}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border ${
-            alarmEnabled
+            alarmConfig.enabled
               ? 'bg-indigo-600 border-indigo-400 text-white shadow-md shadow-indigo-600/40'
               : 'bg-obsidian-950 border-slate-800 text-slate-400 hover:text-slate-200'
           }`}
         >
-          {alarmEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-          <span>{alarmEnabled ? '鬧鐘已啟用' : '已關閉'}</span>
+          {alarmConfig.enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+          <span>{alarmConfig.enabled ? '鬧鐘已啟用' : '已關閉'}</span>
         </button>
       </div>
 
@@ -101,7 +102,7 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {wakeSlots.map((slot) => {
-            const isSelected = selectedCycle === slot.cycles && alarmEnabled;
+            const isSelected = alarmConfig.selectedCycle === slot.cycles && alarmConfig.enabled;
             return (
               <button
                 key={slot.cycles}
@@ -132,19 +133,29 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
         </div>
       </div>
 
-      {/* Selected Alarm Banner & Sound Test */}
+      {/* Selected Alarm Banner & Custom Time Input & Sound Test */}
       <div className="mt-3 p-3 rounded-2xl bg-obsidian-950 border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="p-2 rounded-xl bg-indigo-950/60 text-indigo-300 border border-indigo-900/60">
             <Bell className="w-4 h-4" />
           </div>
           <div>
-            <div className="text-xs text-slate-400">已排定喚醒鬧鐘</div>
-            <div className="text-base font-bold font-mono text-white flex items-center gap-2">
-              <span>{targetWakeTimeString}</span>
-              {alarmEnabled && (
+            <div className="text-xs text-slate-400">已排定喚醒時間 (可點擊自訂)</div>
+            <div className="flex items-center gap-2 mt-0.5">
+              <input
+                type="time"
+                value={alarmConfig.targetTime}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    onSelectSchedule(e.target.value, null, true);
+                  }
+                }}
+                aria-label="自訂起床鬧鐘時間"
+                className="bg-obsidian-900 border border-slate-700/80 rounded-lg px-2 py-0.5 text-base font-bold font-mono text-white focus:outline-none focus:border-indigo-500"
+              />
+              {alarmConfig.enabled && (
                 <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  純合成漸進式溫柔鐘聲
+                  純合成溫柔鐘聲
                 </span>
               )}
             </div>
@@ -162,9 +173,17 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
             }`}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{isAlarmTesting ? '溫柔鐘聲播放中...' : '試聽喚醒鐘聲'}</span>
+            <span>{isAlarmTesting ? '停止試聽' : '試聽喚醒鐘聲'}</span>
           </button>
         </div>
+      </div>
+
+      {/* Honest PWA background alarm note */}
+      <div className="mt-2.5 flex items-start gap-2 px-2 text-[10px] text-slate-500 leading-relaxed">
+        <Info className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+        <span>
+          手機系統提醒：網頁鬧鐘須保持 App 開啟（建議插上電源並進入右上角「床頭 OLED 時鐘」畫面防休眠）；若會徹底滑掉關閉瀏覽器，請同時開啟手機系統內建鬧鐘雙重保障。
+        </span>
       </div>
     </div>
   );

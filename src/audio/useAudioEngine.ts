@@ -1,14 +1,15 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { AudioEngine } from './AudioEngine';
-import { AudioEngineParams, AudioMode, DynamicScheduleInfo, SoundPreset } from '../types';
+import { AlarmConfig, AudioEngineParams, AudioMode, DynamicScheduleInfo, SoundPreset } from '../types';
 import { DEFAULT_PRESET } from './presets';
 
 const STORAGE_KEY_PREFS = 'renight_audio_prefs_v1';
+const STORAGE_KEY_ALARM = 'renight_circadian_alarm_v1';
 
 const INITIAL_PARAMS: AudioEngineParams = {
   carrierFreq: DEFAULT_PRESET.carrierFreq,
   beatFreq: DEFAULT_PRESET.beatFreq,
-  mode: 'speaker', // Nightstand Speaker is DEFAULT as requested
+  mode: 'speaker',
   waveform: DEFAULT_PRESET.waveform,
   modulationDepth: DEFAULT_PRESET.modulationDepth,
   noiseType: DEFAULT_PRESET.noiseType,
@@ -16,6 +17,19 @@ const INITIAL_PARAMS: AudioEngineParams = {
   masterVolume: 0.75,
   isNightstandMode: true,
 };
+
+function computeNextTimestampForHHMM(timeStr: string): number {
+  const [hStr, mStr] = timeStr.split(':');
+  const h = parseInt(hStr || '7', 10);
+  const m = parseInt(mStr || '30', 10);
+  const now = new Date();
+  const target = new Date(now);
+  target.setHours(h, m, 0, 0);
+  if (target.getTime() <= now.getTime() + 5000) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.getTime();
+}
 
 export function useAudioEngine() {
   const [params, setParams] = useState<AudioEngineParams>(() => {
@@ -29,20 +43,43 @@ export function useAudioEngine() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [isFadingOut, setIsFadingOut] = useState<boolean>(false);
   const [activePresetId, setActivePresetId] = useState<string>(DEFAULT_PRESET.id);
+  const activePresetIdRef = useRef<string>(DEFAULT_PRESET.id);
 
   // Sleep Timer (minutes: 0 = infinite, 15, 30, 45, 60, 90)
-  const [timerMinutes, setTimerMinutes] = useState<number>(45); // default 45m in Nightstand mode
+  const [timerMinutes, setTimerMinutes] = useState<number>(45);
   const [remainingTimerSeconds, setRemainingTimerSeconds] = useState<number | null>(45 * 60);
   const timerEndTimestampRef = useRef<number | null>(null);
 
-  // Screen Wake Lock State (keeps screen awake on bedside nightstand)
+  // Screen Wake Lock State
   const [wakeLockEnabled, setWakeLockEnabled] = useState<boolean>(true);
   const [isWakeLockActive, setIsWakeLockActive] = useState<boolean>(false);
   const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
 
+  // Circadian Alarm State (persisted across tabs & reloads)
+  const [alarmConfig, setAlarmConfig] = useState<AlarmConfig>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_ALARM);
+      if (saved) {
+        const parsed = JSON.parse(saved) as AlarmConfig;
+        if (parsed.enabled && parsed.targetTimestamp && parsed.targetTimestamp <= Date.now()) {
+          // Stale past alarm from yesterday: recompute for next occurrence or keep disabled
+          return { ...parsed, enabled: false, targetTimestamp: null };
+        }
+        return parsed;
+      }
+    } catch (_) {}
+    return {
+      enabled: false,
+      targetTime: '07:30',
+      targetTimestamp: null,
+      selectedCycle: 5,
+    };
+  });
+  const [isAlarmRinging, setIsAlarmRinging] = useState<boolean>(false);
+
   // Dynamic Entrainment Scheduler State (45m 3-stage)
   const [dynamicInfo, setDynamicInfo] = useState<DynamicScheduleInfo>({
-    enabled: true, // enabled by default with the 45m scheduler preset
+    enabled: true,
     stage: 'idle',
     stageName: '動態神經律動已就緒',
     stageDescription: '專利級45分鐘入眠：Theta 降溫 (6→4 Hz)、Delta 深度慢波 (0.8 Hz) 與平滑靜音退出。',
@@ -57,21 +94,27 @@ export function useAudioEngine() {
 
   const engineRef = useRef<AudioEngine | null>(null);
   const timerIntervalRef = useRef<number | null>(null);
+  const alarmIntervalRef = useRef<number | null>(null);
   const stopAlarmChimeFnRef = useRef<(() => void) | null>(null);
+  const activeAlarmRingingStopRef = useRef<(() => void) | null>(null);
   const isAlarmTestingRef = useRef<boolean>(false);
   const [isAlarmTesting, setIsAlarmTesting] = useState<boolean>(false);
 
-  // Initialize engine singleton once
   if (!engineRef.current) {
     engineRef.current = new AudioEngine(params);
   }
 
-  // Save preferences to LocalStorage
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_PREFS, JSON.stringify(params));
     } catch (_) {}
   }, [params]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_ALARM, JSON.stringify(alarmConfig));
+    } catch (_) {}
+  }, [alarmConfig]);
 
   // Screen Wake Lock Acquisition & Release
   const acquireWakeLock = useCallback(async () => {
@@ -87,9 +130,7 @@ export function useAudioEngine() {
         setIsWakeLockActive(false);
         wakeLockSentinelRef.current = null;
       });
-    } catch (err) {
-      console.log('Screen Wake Lock notice:', err);
-    }
+    } catch (_) {}
   }, [wakeLockEnabled]);
 
   const releaseWakeLock = useCallback(async () => {
@@ -102,16 +143,15 @@ export function useAudioEngine() {
     setIsWakeLockActive(false);
   }, []);
 
-  // Sync wake lock with playback state & visibility
   useEffect(() => {
-    if (isPlaying && wakeLockEnabled) {
+    if ((isPlaying || alarmConfig.enabled) && wakeLockEnabled) {
       acquireWakeLock();
     } else {
       releaseWakeLock();
     }
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && isPlaying && wakeLockEnabled) {
+      if (document.visibilityState === 'visible' && (isPlaying || alarmConfig.enabled) && wakeLockEnabled) {
         acquireWakeLock();
       }
     };
@@ -120,9 +160,9 @@ export function useAudioEngine() {
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [isPlaying, wakeLockEnabled, acquireWakeLock, releaseWakeLock]);
+  }, [isPlaying, alarmConfig.enabled, wakeLockEnabled, acquireWakeLock, releaseWakeLock]);
 
-  // Wall-Clock Based Sleep Timer Countdown (Survives mobile screen locking without clock drift)
+  // Wall-Clock Based Sleep Timer Countdown
   useEffect(() => {
     if (timerIntervalRef.current) {
       clearInterval(timerIntervalRef.current);
@@ -131,7 +171,7 @@ export function useAudioEngine() {
 
     if (isPlaying && timerMinutes > 0) {
       if (!timerEndTimestampRef.current) {
-        timerEndTimestampRef.current = Date.now() + (remainingTimerSeconds ?? (timerMinutes * 60)) * 1000;
+        timerEndTimestampRef.current = Date.now() + (remainingTimerSeconds ?? timerMinutes * 60) * 1000;
       }
 
       timerIntervalRef.current = window.setInterval(() => {
@@ -141,7 +181,6 @@ export function useAudioEngine() {
         setRemainingTimerSeconds(diffSeconds);
 
         if (diffSeconds <= 0) {
-          // Timer finished: fade out and stop
           if (engineRef.current) {
             engineRef.current.fadeOutAndStop(3.0);
           }
@@ -152,7 +191,6 @@ export function useAudioEngine() {
             timerIntervalRef.current = null;
           }
         } else if (diffSeconds === 300 && engineRef.current) {
-          // Pre-fade ramp down for the final 5 minutes
           engineRef.current.scheduleSleepTimerRamp(300);
         }
       }, 1000);
@@ -167,7 +205,105 @@ export function useAudioEngine() {
     };
   }, [isPlaying, timerMinutes]);
 
+  // Real Circadian Alarm Watcher (Wall-clock polling every second)
+  useEffect(() => {
+    if (alarmIntervalRef.current) {
+      clearInterval(alarmIntervalRef.current);
+      alarmIntervalRef.current = null;
+    }
+
+    if (alarmConfig.enabled && alarmConfig.targetTimestamp && !isAlarmRinging) {
+      alarmIntervalRef.current = window.setInterval(() => {
+        if (!alarmConfig.targetTimestamp) return;
+        if (Date.now() >= alarmConfig.targetTimestamp) {
+          // Stop test chime if running
+          if (stopAlarmChimeFnRef.current) {
+            stopAlarmChimeFnRef.current();
+            stopAlarmChimeFnRef.current = null;
+            isAlarmTestingRef.current = false;
+            setIsAlarmTesting(false);
+          }
+          // Stop sleep audio cleanly before ringing alarm
+          if (engineRef.current) {
+            engineRef.current.stopImmediate();
+            setIsPlaying(false);
+            setIsFadingOut(false);
+            timerEndTimestampRef.current = null;
+            activeAlarmRingingStopRef.current = engineRef.current.playSynthesizedChime(25);
+          }
+          setIsAlarmRinging(true);
+        }
+      }, 1000);
+    }
+
+    return () => {
+      if (alarmIntervalRef.current) {
+        clearInterval(alarmIntervalRef.current);
+      }
+    };
+  }, [alarmConfig.enabled, alarmConfig.targetTimestamp, isAlarmRinging]);
+
+  const dismissAlarm = useCallback(() => {
+    if (activeAlarmRingingStopRef.current) {
+      activeAlarmRingingStopRef.current();
+      activeAlarmRingingStopRef.current = null;
+    }
+    setIsAlarmRinging(false);
+    setAlarmConfig((prev) => ({
+      ...prev,
+      enabled: false,
+      targetTimestamp: null,
+    }));
+  }, []);
+
+  const snoozeAlarm = useCallback((minutes: number = 5) => {
+    if (activeAlarmRingingStopRef.current) {
+      activeAlarmRingingStopRef.current();
+      activeAlarmRingingStopRef.current = null;
+    }
+    const nextTs = Date.now() + minutes * 60 * 1000;
+    const d = new Date(nextTs);
+    const nextStr = `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+    setIsAlarmRinging(false);
+    setAlarmConfig({
+      enabled: true,
+      targetTime: nextStr,
+      targetTimestamp: nextTs,
+      selectedCycle: null,
+    });
+  }, []);
+
+  const setAlarmSchedule = useCallback((timeStr: string, selectedCycle: number | null = null, enabled: boolean = true) => {
+    setAlarmConfig({
+      enabled,
+      targetTime: timeStr,
+      targetTimestamp: enabled ? computeNextTimestampForHHMM(timeStr) : null,
+      selectedCycle,
+    });
+  }, []);
+
+  const toggleAlarmEnabled = useCallback(() => {
+    setAlarmConfig((prev) => {
+      const nextEnabled = !prev.enabled;
+      return {
+        ...prev,
+        enabled: nextEnabled,
+        targetTimestamp: nextEnabled ? computeNextTimestampForHHMM(prev.targetTime) : null,
+      };
+    });
+  }, []);
+
   const updateParamValues = useCallback((newParams: Partial<AudioEngineParams>) => {
+    // If user manually tweaks beat frequency, modulation depth, or noise while dynamic schedule is running,
+    // gracefully hand manual control back to the user so the scheduler doesn't overwrite their adjustment.
+    if (
+      engineRef.current?.isDynamicScheduleActive &&
+      (newParams.beatFreq !== undefined || newParams.modulationDepth !== undefined || newParams.noiseVolume !== undefined || newParams.noiseType !== undefined)
+    ) {
+      engineRef.current.stopDynamicSchedule();
+      setDynamicInfo((prev) => ({ ...prev, enabled: false, stage: 'idle' }));
+    }
+
     setParams((prev) => {
       const updated = { ...prev, ...newParams };
       if (engineRef.current) {
@@ -177,10 +313,17 @@ export function useAudioEngine() {
     });
   }, []);
 
-  const startPlayback = useCallback(async (isDynamic: boolean = false, isDemo: boolean = false) => {
+  const startPlayback = useCallback(async (forceMode?: 'dynamic' | 'static', isDemo: boolean = false) => {
     if (!engineRef.current) return;
 
-    if (isDynamic || activePresetId === 'dynamic-45m-scheduler') {
+    const shouldUseDynamic =
+      forceMode === 'dynamic'
+        ? true
+        : forceMode === 'static'
+        ? false
+        : activePresetIdRef.current === 'dynamic-45m-scheduler';
+
+    if (shouldUseDynamic) {
       await engineRef.current.startDynamicSchedule(
         isDemo,
         (info) => {
@@ -197,19 +340,24 @@ export function useAudioEngine() {
           setDynamicInfo((prev) => ({ ...prev, stage: 'completed' }));
         }
       );
+
+      const totalSec = isDemo ? 45 : 45 * 60;
+      setTimerMinutes(45);
+      setRemainingTimerSeconds(totalSec);
+      timerEndTimestampRef.current = Date.now() + totalSec * 1000;
     } else {
+      engineRef.current.stopDynamicSchedule();
       await engineRef.current.start(2.0);
+      if (timerMinutes > 0) {
+        const totalSec = timerMinutes * 60;
+        setRemainingTimerSeconds(totalSec);
+        timerEndTimestampRef.current = Date.now() + totalSec * 1000;
+      }
     }
 
     setIsPlaying(true);
     setIsFadingOut(false);
-
-    if (timerMinutes > 0) {
-      const totalSec = timerMinutes * 60;
-      setRemainingTimerSeconds(totalSec);
-      timerEndTimestampRef.current = Date.now() + totalSec * 1000;
-    }
-  }, [activePresetId, timerMinutes]);
+  }, [timerMinutes]);
 
   const stopPlayback = useCallback(async (immediate: boolean = false) => {
     if (!engineRef.current) return;
@@ -231,12 +379,11 @@ export function useAudioEngine() {
     if (isPlaying) {
       stopPlayback(false);
     } else {
-      const isDynamic = activePresetId === 'dynamic-45m-scheduler';
-      startPlayback(isDynamic, dynamicInfo.isDemoSpeed);
+      const mode = activePresetIdRef.current === 'dynamic-45m-scheduler' ? 'dynamic' : 'static';
+      startPlayback(mode, dynamicInfo.isDemoSpeed);
     }
-  }, [isPlaying, activePresetId, dynamicInfo.isDemoSpeed, startPlayback, stopPlayback]);
+  }, [isPlaying, dynamicInfo.isDemoSpeed, startPlayback, stopPlayback]);
 
-  // Connect MediaSession lock screen actions
   useEffect(() => {
     if (engineRef.current) {
       engineRef.current.setupMediaSessionHandlers(togglePlayback);
@@ -244,7 +391,14 @@ export function useAudioEngine() {
   }, [togglePlayback]);
 
   const applyPreset = useCallback((preset: SoundPreset) => {
+    activePresetIdRef.current = preset.id;
     setActivePresetId(preset.id);
+
+    // Stop any running dynamic schedule before applying static preset
+    if (!preset.isDynamicSchedule && engineRef.current?.isDynamicScheduleActive) {
+      engineRef.current.stopDynamicSchedule();
+    }
+
     const newSettings: Partial<AudioEngineParams> = {
       carrierFreq: preset.carrierFreq,
       beatFreq: preset.beatFreq,
@@ -253,7 +407,14 @@ export function useAudioEngine() {
       noiseType: preset.noiseType,
       noiseVolume: preset.noiseVolume,
     };
-    updateParamValues(newSettings);
+
+    setParams((prev) => {
+      const updated = { ...prev, ...newSettings };
+      if (engineRef.current) {
+        engineRef.current.updateParams(updated);
+      }
+      return updated;
+    });
 
     if (preset.isDynamicSchedule) {
       setTimerMinutes(45);
@@ -266,10 +427,13 @@ export function useAudioEngine() {
         stageName: '階段一：思緒降溫已就緒 (45分鐘)',
         currentBeatFreq: 6.0,
       }));
+      if (isPlaying) {
+        startPlayback('dynamic', dynamicInfo.isDemoSpeed);
+      }
     } else {
       setDynamicInfo((prev) => ({ ...prev, enabled: false, stage: 'idle' }));
     }
-  }, [updateParamValues]);
+  }, [isPlaying, dynamicInfo.isDemoSpeed, startPlayback]);
 
   const setTimerPreset = useCallback((minutes: number) => {
     setTimerMinutes(minutes);
@@ -289,7 +453,6 @@ export function useAudioEngine() {
     });
   }, [params.carrierFreq, updateParamValues]);
 
-  // Test Circadian Alarm Harmonic Chime
   const testAlarmChime = useCallback(() => {
     if (!engineRef.current) return;
     if (isAlarmTestingRef.current) {
@@ -324,6 +487,8 @@ export function useAudioEngine() {
     remainingTimerSeconds,
     dynamicInfo,
     isAlarmTesting,
+    alarmConfig,
+    isAlarmRinging,
     wakeLockEnabled,
     isWakeLockActive,
     toggleWakeLock: () => setWakeLockEnabled((prev) => !prev),
@@ -336,6 +501,10 @@ export function useAudioEngine() {
     toggleSpeakerMode,
     testAlarmChime,
     stopAlarmChime,
+    setAlarmSchedule,
+    toggleAlarmEnabled,
+    dismissAlarm,
+    snoozeAlarm,
     setDynamicDemoSpeed: (isDemo: boolean) => {
       setDynamicInfo((prev) => ({ ...prev, isDemoSpeed: isDemo }));
     }
