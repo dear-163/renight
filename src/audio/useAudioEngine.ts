@@ -62,7 +62,6 @@ export function useAudioEngine() {
       if (saved) {
         const parsed = JSON.parse(saved) as AlarmConfig;
         if (parsed.enabled && parsed.targetTimestamp && parsed.targetTimestamp <= Date.now()) {
-          // Stale past alarm from yesterday: recompute for next occurrence or keep disabled
           return { ...parsed, enabled: false, targetTimestamp: null };
         }
         return parsed;
@@ -103,6 +102,14 @@ export function useAudioEngine() {
   if (!engineRef.current) {
     engineRef.current = new AudioEngine(params);
   }
+
+  // Silently pre-bake the 45-min WAV track in a background Web Worker after initial paint
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      engineRef.current?.prewarmDynamicTrack();
+    }, 300);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     try {
@@ -151,8 +158,19 @@ export function useAudioEngine() {
     }
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && (isPlaying || alarmConfig.enabled) && wakeLockEnabled) {
-        acquireWakeLock();
+      if (document.visibilityState === 'visible') {
+        if ((isPlaying || alarmConfig.enabled) && wakeLockEnabled) {
+          acquireWakeLock();
+        }
+        if (isPlaying && timerEndTimestampRef.current) {
+          const diffSeconds = Math.max(0, Math.round((timerEndTimestampRef.current - Date.now()) / 1000));
+          setRemainingTimerSeconds(diffSeconds);
+          if (diffSeconds <= 0 && engineRef.current) {
+            engineRef.current.stopImmediate();
+            setIsPlaying(false);
+            timerEndTimestampRef.current = null;
+          }
+        }
       }
     };
 
@@ -182,7 +200,7 @@ export function useAudioEngine() {
 
         if (diffSeconds <= 0) {
           if (engineRef.current) {
-            engineRef.current.fadeOutAndStop(3.0);
+            engineRef.current.fadeOutAndStop(1.5);
           }
           setIsPlaying(false);
           timerEndTimestampRef.current = null;
@@ -216,14 +234,12 @@ export function useAudioEngine() {
       alarmIntervalRef.current = window.setInterval(() => {
         if (!alarmConfig.targetTimestamp) return;
         if (Date.now() >= alarmConfig.targetTimestamp) {
-          // Stop test chime if running
           if (stopAlarmChimeFnRef.current) {
             stopAlarmChimeFnRef.current();
             stopAlarmChimeFnRef.current = null;
             isAlarmTestingRef.current = false;
             setIsAlarmTesting(false);
           }
-          // Stop sleep audio cleanly before ringing alarm
           if (engineRef.current) {
             engineRef.current.stopImmediate();
             setIsPlaying(false);
@@ -274,6 +290,9 @@ export function useAudioEngine() {
   }, []);
 
   const setAlarmSchedule = useCallback((timeStr: string, selectedCycle: number | null = null, enabled: boolean = true) => {
+    if (enabled) {
+      engineRef.current?.unlockAlarmSync();
+    }
     setAlarmConfig({
       enabled,
       targetTime: timeStr,
@@ -285,6 +304,9 @@ export function useAudioEngine() {
   const toggleAlarmEnabled = useCallback(() => {
     setAlarmConfig((prev) => {
       const nextEnabled = !prev.enabled;
+      if (nextEnabled) {
+        engineRef.current?.unlockAlarmSync();
+      }
       return {
         ...prev,
         enabled: nextEnabled,
@@ -294,8 +316,6 @@ export function useAudioEngine() {
   }, []);
 
   const updateParamValues = useCallback((newParams: Partial<AudioEngineParams>) => {
-    // If user manually tweaks beat frequency, modulation depth, or noise while dynamic schedule is running,
-    // gracefully hand manual control back to the user so the scheduler doesn't overwrite their adjustment.
     if (
       engineRef.current?.isDynamicScheduleActive &&
       (newParams.beatFreq !== undefined || newParams.modulationDepth !== undefined || newParams.noiseVolume !== undefined || newParams.noiseType !== undefined)
@@ -324,6 +344,13 @@ export function useAudioEngine() {
         : activePresetIdRef.current === 'dynamic-45m-scheduler';
 
     if (shouldUseDynamic) {
+      const totalSec = isDemo ? 45 : 45 * 60;
+      setTimerMinutes(45);
+      setRemainingTimerSeconds(totalSec);
+      timerEndTimestampRef.current = Date.now() + totalSec * 1000;
+      setIsPlaying(true);
+      setIsFadingOut(false);
+
       await engineRef.current.startDynamicSchedule(
         isDemo,
         (info) => {
@@ -340,11 +367,6 @@ export function useAudioEngine() {
           setDynamicInfo((prev) => ({ ...prev, stage: 'completed' }));
         }
       );
-
-      const totalSec = isDemo ? 45 : 45 * 60;
-      setTimerMinutes(45);
-      setRemainingTimerSeconds(totalSec);
-      timerEndTimestampRef.current = Date.now() + totalSec * 1000;
     } else {
       engineRef.current.stopDynamicSchedule();
       await engineRef.current.start(2.0);
@@ -353,10 +375,9 @@ export function useAudioEngine() {
         setRemainingTimerSeconds(totalSec);
         timerEndTimestampRef.current = Date.now() + totalSec * 1000;
       }
+      setIsPlaying(true);
+      setIsFadingOut(false);
     }
-
-    setIsPlaying(true);
-    setIsFadingOut(false);
   }, [timerMinutes]);
 
   const stopPlayback = useCallback(async (immediate: boolean = false) => {
@@ -368,7 +389,7 @@ export function useAudioEngine() {
       setIsFadingOut(false);
     } else {
       setIsFadingOut(true);
-      await engineRef.current.fadeOutAndStop(2.5);
+      await engineRef.current.fadeOutAndStop(1.5);
       setIsPlaying(false);
       setIsFadingOut(false);
     }
@@ -384,17 +405,29 @@ export function useAudioEngine() {
     }
   }, [isPlaying, dynamicInfo.isDemoSpeed, startPlayback, stopPlayback]);
 
+  // Connect lock-screen MediaSession Play & Pause directly
   useEffect(() => {
     if (engineRef.current) {
-      engineRef.current.setupMediaSessionHandlers(togglePlayback);
+      engineRef.current.setupMediaSessionHandlers(
+        () => {
+          if (!engineRef.current?.isPlaying) {
+            const mode = activePresetIdRef.current === 'dynamic-45m-scheduler' ? 'dynamic' : 'static';
+            startPlayback(mode, dynamicInfo.isDemoSpeed);
+          }
+        },
+        () => {
+          if (engineRef.current?.isPlaying) {
+            stopPlayback(false);
+          }
+        }
+      );
     }
-  }, [togglePlayback]);
+  }, [startPlayback, stopPlayback, dynamicInfo.isDemoSpeed]);
 
   const applyPreset = useCallback((preset: SoundPreset) => {
     activePresetIdRef.current = preset.id;
     setActivePresetId(preset.id);
 
-    // Stop any running dynamic schedule before applying static preset
     if (!preset.isDynamicSchedule && engineRef.current?.isDynamicScheduleActive) {
       engineRef.current.stopDynamicSchedule();
     }
@@ -438,8 +471,9 @@ export function useAudioEngine() {
   const setTimerPreset = useCallback((minutes: number) => {
     setTimerMinutes(minutes);
     if (minutes > 0) {
-      setRemainingTimerSeconds(minutes * 60);
-      timerEndTimestampRef.current = Date.now() + minutes * 60 * 1000;
+      const totalSec = minutes * 60;
+      setRemainingTimerSeconds(totalSec);
+      timerEndTimestampRef.current = Date.now() + totalSec * 1000;
     } else {
       setRemainingTimerSeconds(null);
       timerEndTimestampRef.current = null;
@@ -463,6 +497,7 @@ export function useAudioEngine() {
       isAlarmTestingRef.current = false;
       setIsAlarmTesting(false);
     } else {
+      engineRef.current.unlockAlarmSync();
       stopAlarmChimeFnRef.current = engineRef.current.playSynthesizedChime(15);
       isAlarmTestingRef.current = true;
       setIsAlarmTesting(true);
