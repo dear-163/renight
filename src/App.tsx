@@ -192,7 +192,7 @@ export default function App() {
                   applyPreset(preset);
                   if (preset.isDynamicSchedule) {
                     startPlayback('dynamic', dynamicInfo.isDemoSpeed);
-                  } else if (!isPlaying) {
+                  } else {
                     startPlayback('static', false);
                   }
                 }}

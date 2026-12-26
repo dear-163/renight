@@ -26,6 +26,7 @@ export class AudioEngine {
   private _isFadingOut: boolean = false;
   private _isBuildingTrack: boolean = false;
   private fadeTimerId: number | null = null;
+  private fadeResolveCallback: (() => void) | null = null;
   private sliderDebounceId: number | null = null;
   private playGenerationId: number = 0;
   private params: AudioEngineParams;
@@ -247,6 +248,11 @@ export class AudioEngine {
     if (this.fadeTimerId !== null) {
       clearInterval(this.fadeTimerId);
       this.fadeTimerId = null;
+    }
+    if (this.fadeResolveCallback) {
+      const cb = this.fadeResolveCallback;
+      this.fadeResolveCallback = null;
+      cb();
     }
   }
 
@@ -619,11 +625,11 @@ export class AudioEngine {
     const startVol = this.mainAudioElement.volume;
 
     return new Promise((resolve) => {
+      this.fadeResolveCallback = resolve;
       this.fadeTimerId = window.setInterval(() => {
         step++;
         if (!this.mainAudioElement) {
           this.stopImmediate();
-          resolve();
           return;
         }
         try {
@@ -631,7 +637,6 @@ export class AudioEngine {
         } catch (_) {}
         if (step >= steps) {
           this.stopImmediate();
-          resolve();
         }
       }, intervalMs);
     });

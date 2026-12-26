@@ -97,6 +97,7 @@ export function useAudioEngine() {
   const stopAlarmChimeFnRef = useRef<(() => void) | null>(null);
   const activeAlarmRingingStopRef = useRef<(() => void) | null>(null);
   const isAlarmTestingRef = useRef<boolean>(false);
+  const playbackOpIdRef = useRef<number>(0);
   const [isAlarmTesting, setIsAlarmTesting] = useState<boolean>(false);
 
   if (!engineRef.current) {
@@ -335,6 +336,7 @@ export function useAudioEngine() {
 
   const startPlayback = useCallback(async (forceMode?: 'dynamic' | 'static', isDemo: boolean = false) => {
     if (!engineRef.current) return;
+    const opId = ++playbackOpIdRef.current;
 
     const shouldUseDynamic =
       forceMode === 'dynamic'
@@ -354,6 +356,7 @@ export function useAudioEngine() {
       await engineRef.current.startDynamicSchedule(
         isDemo,
         (info) => {
+          if (opId !== playbackOpIdRef.current) return;
           setDynamicInfo(info);
           setParams((prev) => ({
             ...prev,
@@ -363,6 +366,7 @@ export function useAudioEngine() {
           }));
         },
         () => {
+          if (opId !== playbackOpIdRef.current) return;
           setIsPlaying(false);
           setDynamicInfo((prev) => ({ ...prev, stage: 'completed' }));
         }
@@ -370,6 +374,7 @@ export function useAudioEngine() {
     } else {
       engineRef.current.stopDynamicSchedule();
       await engineRef.current.start(2.0);
+      if (opId !== playbackOpIdRef.current) return;
       if (timerMinutes > 0) {
         const totalSec = timerMinutes * 60;
         setRemainingTimerSeconds(totalSec);
@@ -382,6 +387,7 @@ export function useAudioEngine() {
 
   const stopPlayback = useCallback(async (immediate: boolean = false) => {
     if (!engineRef.current) return;
+    const opId = ++playbackOpIdRef.current;
     timerEndTimestampRef.current = null;
     if (immediate) {
       engineRef.current.stopImmediate();
@@ -390,6 +396,7 @@ export function useAudioEngine() {
     } else {
       setIsFadingOut(true);
       await engineRef.current.fadeOutAndStop(1.5);
+      if (opId !== playbackOpIdRef.current) return;
       setIsPlaying(false);
       setIsFadingOut(false);
     }
@@ -397,13 +404,13 @@ export function useAudioEngine() {
   }, []);
 
   const togglePlayback = useCallback(() => {
-    if (isPlaying) {
+    if (isPlaying && !isFadingOut) {
       stopPlayback(false);
     } else {
       const mode = activePresetIdRef.current === 'dynamic-45m-scheduler' ? 'dynamic' : 'static';
       startPlayback(mode, dynamicInfo.isDemoSpeed);
     }
-  }, [isPlaying, dynamicInfo.isDemoSpeed, startPlayback, stopPlayback]);
+  }, [isPlaying, isFadingOut, dynamicInfo.isDemoSpeed, startPlayback, stopPlayback]);
 
   // Connect lock-screen MediaSession Play & Pause directly
   useEffect(() => {

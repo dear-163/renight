@@ -64,17 +64,17 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
   return (
     <div className="w-full bg-obsidian-850/90 border border-slate-800 rounded-3xl p-4 sm:p-5 mb-6 shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="flex items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="p-1.5 rounded-lg bg-indigo-500/20 text-indigo-400 shrink-0">
             <Clock className="w-4 h-4" />
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-white tracking-wide flex items-center gap-2">
-              <span>90分鐘生理節律計算器 & 智能鬧鐘</span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold text-white tracking-wide leading-snug">
+              90分鐘生理節律 & 智能鬧鐘
             </h3>
             <p className="text-[11px] text-slate-400">
-              計算 REM/NREM 週期交界（已包含 14 分鐘入睡潛伏期）
+              計算 REM/NREM 週期交界（已含 14 分鐘入睡潛伏期）
             </p>
           </div>
         </div>
@@ -82,13 +82,13 @@ export const CircadianAlarmModule: React.FC<CircadianAlarmModuleProps> = ({
         {/* Alarm On/Off Toggle */}
         <button
           onClick={onToggleAlarm}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition border whitespace-nowrap shrink-0 ${
             alarmConfig.enabled
               ? 'bg-indigo-600 border-indigo-400 text-white shadow-md shadow-indigo-600/40'
               : 'bg-obsidian-950 border-slate-800 text-slate-400 hover:text-slate-200'
           }`}
         >
-          {alarmConfig.enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+          {alarmConfig.enabled ? <Bell className="w-3.5 h-3.5 shrink-0" /> : <BellOff className="w-3.5 h-3.5 shrink-0" />}
           <span>{alarmConfig.enabled ? '鬧鐘已啟用' : '已關閉'}</span>
         </button>
       </div>
